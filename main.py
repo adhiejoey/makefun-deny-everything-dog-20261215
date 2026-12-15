@@ -1,35 +1,20 @@
 #!/usr/bin/env python3
-"""Editorial cartoon, drawn pixel by pixel with the stdlib only.
+"""Editorial cartoon, stdlib pixels: retriever denies the exploded sofa.
 
-A golden retriever sits proudly in the middle of an exploded sofa
-cushion, fluff everywhere, one piece stuck on his head, denying
-everything. Writes entry.png (1024x1024, well under 1 MiB) to the
-output directory. Deterministic: same pixels every run.
+Deterministic PNG, writes entry.png to MAKEFUN_OUTPUT_DIR.
 """
 import math
 import os
 import struct
 import zlib
 
-W = H = 1024  # gate: at most 1024x1024 and 1 MiB
+W = H = 1024  # gate max 1024x1024, 1 MiB; fluff on head is evidence
 px = bytearray(W * H * 3)
-
-# Limited punchy palette: warm wall, blue sofa, golden dog, white fluff.
-WALL = (243, 233, 215)
-FLOOR = (196, 154, 108)
-BOARD = (176, 136, 92)
-SOFA = (70, 110, 140)
-SOFA_D = (52, 84, 110)
-CUSH = (88, 132, 165)
-FLUFF = (252, 250, 244)
-FLUFF_SH = (226, 222, 210)
-GOLD = (222, 164, 74)
-GOLD_D = (190, 132, 50)
-CREAM = (248, 226, 182)
-INK = (38, 34, 30)
-PINK = (232, 130, 140)
-RED = (196, 60, 60)
-TAG = (240, 200, 90)
+WALL, FLOOR, BOARD = (243, 233, 215), (196, 154, 108), (176, 136, 92)
+SOFA, SOFA_D, CUSH = (70, 110, 140), (52, 84, 110), (88, 132, 165)
+FLUFF, FLUFF_SH = (252, 250, 244), (226, 222, 210)
+GOLD, GOLD_D, CREAM = (222, 164, 74), (190, 132, 50), (248, 226, 182)
+INK, PINK, RED, TAG = (38, 34, 30), (232, 130, 140), (196, 60, 60), (240, 200, 90)
 
 
 def put(x, y, rgb):
@@ -40,10 +25,8 @@ def put(x, y, rgb):
 
 def rect(x0, y0, x1, y1, rgb):
     for y in range(max(0, y0), min(H, y1)):
-        row = y * W * 3
         for x in range(max(0, x0), min(W, x1)):
-            i = row + x * 3
-            px[i:i + 3] = bytes(rgb)
+            put(x, y, rgb)
 
 
 def ellipse(cx, cy, rx, ry, rgb):
@@ -58,7 +41,6 @@ def circle(cx, cy, r, rgb):
 
 
 def puff(x, y, r):
-    """One cushion-fluff cloud with a soft shadow underneath."""
     circle(x, y + 6, r, FLUFF_SH)
     circle(x, y, r, FLUFF)
     circle(x - r // 3, y - r // 3, max(6, r // 2), FLUFF)
@@ -69,29 +51,27 @@ def room():
     rect(0, 760, W, H, FLOOR)
     for i in range(6):
         rect(0, 780 + i * 42, W, 784 + i * 42, BOARD)
-    # Tilted picture frame: even the room is shocked.
     for dx in range(-4, 5):
         rect(120 + dx, 110 + dx * 2, 330 + dx, 128 + dx * 2, INK)
         rect(120 + dx, 300 + dx * 2, 330 + dx, 318 + dx * 2, INK)
     rect(120, 110, 138, 318, INK)
     rect(312, 110, 330, 318, INK)
-    circle(225, 200, 42, TAG)               # sun in the painting
-    ellipse(225, 275, 80, 26, (120, 170, 110))  # its hill
+    circle(225, 200, 42, TAG)
+    ellipse(225, 275, 80, 26, (120, 170, 110))
 
 
 def sofa():
-    rect(150, 380, 874, 700, SOFA)          # back
+    rect(150, 380, 874, 700, SOFA)
     rect(150, 380, 874, 430, SOFA_D)
-    rect(110, 520, 230, 800, SOFA_D)        # arms
+    rect(110, 520, 230, 800, SOFA_D)
     rect(794, 520, 914, 800, SOFA_D)
     ellipse(170, 525, 62, 34, SOFA)
     ellipse(854, 525, 62, 34, SOFA)
-    rect(180, 660, 844, 810, SOFA_D)        # base
-    rect(210, 810, 250, 870, INK)           # legs
+    rect(180, 660, 844, 810, SOFA_D)
+    rect(210, 810, 250, 870, INK)
     rect(774, 810, 814, 870, INK)
-    rect(235, 560, 420, 690, CUSH)          # side cushions survive
+    rect(235, 560, 420, 690, CUSH)
     rect(604, 560, 789, 690, CUSH)
-    # The middle cushion did not: torn shell flaps around the dog.
     ellipse(512, 690, 150, 52, CUSH)
     ellipse(400, 640, 66, 30, SOFA_D)
     ellipse(624, 640, 66, 30, SOFA_D)
@@ -109,64 +89,55 @@ def explosion():
              (180, 640, 20), (855, 650, 20), (512, 830, 26)]
     for x, y, r in puffs:
         puff(x, y, r)
-    # A few feathers of fluff still falling.
-    for x, y in [(300, 250), (730, 230), (620, 170), (410, 180),
-                 (840, 330)]:
+    for x, y in [(300, 250), (730, 230), (620, 170), (410, 180), (840, 330)]:
         circle(x, y, 13, FLUFF)
         circle(x - 10, y + 6, 9, FLUFF)
 
 
 def dog():
-    # Tail curving up the right side, mid-wag, fluff on the tip.
     for i in range(9):
         circle(628 + i * 17, 700 - i * 15, 27 - i, GOLD_D)
     circle(772, 572, 22, FLUFF)
-    ellipse(408, 700, 56, 66, GOLD_D)       # haunches
+    ellipse(408, 700, 56, 66, GOLD_D)
     ellipse(616, 700, 56, 66, GOLD_D)
-    ellipse(512, 600, 118, 128, GOLD)       # body, sitting upright
-    ellipse(512, 640, 82, 92, CREAM)        # chest
-    rect(448, 660, 492, 770, GOLD)          # front legs, very neat
+    ellipse(512, 600, 118, 128, GOLD)
+    ellipse(512, 640, 82, 92, CREAM)
+    rect(448, 660, 492, 770, GOLD)
     rect(532, 660, 576, 770, GOLD)
-    ellipse(470, 778, 34, 18, GOLD_D)       # paws
+    ellipse(470, 778, 34, 18, GOLD_D)
     ellipse(554, 778, 34, 18, GOLD_D)
     for tx in (452, 470, 488, 536, 554, 572):
-        rect(tx, 762, tx + 4, 790, INK)     # toe lines
-    ellipse(408, 400, 44, 96, GOLD_D)       # long floppy ears
+        rect(tx, 762, tx + 4, 790, INK)
+    ellipse(408, 400, 44, 96, GOLD_D)
     ellipse(616, 400, 44, 96, GOLD_D)
-    circle(512, 392, 108, GOLD)             # head held high
-    ellipse(512, 448, 62, 46, CREAM)        # muzzle
-    ellipse(512, 424, 26, 18, INK)          # nose
-    rect(508, 440, 516, 462, INK)           # mouth line
-    for a in range(200, 341, 4):            # smug little smile
+    circle(512, 392, 108, GOLD)
+    ellipse(512, 448, 62, 46, CREAM)
+    ellipse(512, 424, 26, 18, INK)
+    rect(508, 440, 516, 462, INK)
+    for a in range(200, 341, 4):
         t = a * math.pi / 180
         put(int(512 + 34 * math.cos(t)), int(452 - 16 * math.sin(t)), INK)
         put(int(512 + 34 * math.cos(t)), int(453 - 16 * math.sin(t)), INK)
-    ellipse(512, 492, 20, 26, PINK)         # tongue tip, unbothered
-    circle(462, 378, 17, INK)               # eyes: zero guilt
+    ellipse(512, 492, 20, 26, PINK)
+    circle(462, 378, 17, INK)
     circle(562, 378, 17, INK)
     circle(468, 372, 6, FLUFF)
     circle(568, 372, 6, FLUFF)
-    for dx in range(44):                    # raised eyebrows
+    for dx in range(44):
         put(438 + dx, 338 - dx // 6, INK)
         put(438 + dx, 342 - dx // 6, INK)
         put(542 + dx, 338 - dx // 6, INK)
         put(542 + dx, 342 - dx // 6, INK)
-    # Evidence he ignores: fluff stuck on his head.
     circle(512, 272, 30, FLUFF)
     circle(492, 258, 20, FLUFF)
     circle(534, 260, 18, FLUFF)
-    # Collar with tag.
     for a in range(15, 166):
         t = a * math.pi / 180
         for w in range(14):
             put(int(512 + (104 - w) * math.cos(t)),
                 int(478 + (58 - w // 2) * math.sin(t)), RED)
     circle(512, 548, 16, TAG)
-    for a in range(3600):
-        t = a / 10 * math.pi / 180
-        for w in range(3):
-            put(int(512 + (16 - w) * math.cos(t)),
-                int(548 + (16 - w) * math.sin(t)), INK)
+    circle(512, 548, 7, GOLD_D)  # tag rivet, unbothered
 
 
 def write_png(path):
@@ -174,8 +145,8 @@ def write_png(path):
                    for y in range(H))
 
     def chunk(tag, data):
-        c = struct.pack(">I", len(data)) + tag + data
-        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
 
     png = (b"\x89PNG\r\n\x1a\n"
            + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
