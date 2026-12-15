@@ -1,156 +1,245 @@
 #!/usr/bin/env python3
-"""Editorial cartoon, stdlib pixels: retriever denies the exploded sofa.
+"""I Saw Nothing -- signed-distance cartoon, pure stdlib.
 
-Deterministic PNG, writes entry.png to MAKEFUN_OUTPUT_DIR.
+Scene is a list of shapes; each shape is a signed-distance function
+painted only inside its bounding box. Negative distance = inside.
+A thin dark band just outside each silhouette gives the ink outline.
+Output: entry.png (1024x1024) in $MAKEFUN_OUTPUT_DIR.
 """
 import math
 import os
 import struct
 import zlib
 
-W = H = 1024  # gate max 1024x1024, 1 MiB; fluff on head is evidence
-px = bytearray(W * H * 3)
-WALL, FLOOR, BOARD = (243, 233, 215), (196, 154, 108), (176, 136, 92)
-SOFA, SOFA_D, CUSH = (70, 110, 140), (52, 84, 110), (88, 132, 165)
-FLUFF, FLUFF_SH = (252, 250, 244), (226, 222, 210)
-GOLD, GOLD_D, CREAM = (222, 164, 74), (190, 132, 50), (248, 226, 182)
-INK, PINK, RED, TAG = (38, 34, 30), (232, 130, 140), (196, 60, 60), (240, 200, 90)
+SIZE = 1024
+canvas = bytearray(SIZE * SIZE * 3)
+
+# palette: warm wall, teal sofa, golden dog, white evidence
+WALL = (246, 236, 218)
+FLOOR = (203, 164, 116)
+RUG = (178, 84, 70)
+RUG_IN = (196, 108, 88)
+SOFA = (58, 112, 124)
+SOFA_DARK = (42, 88, 100)
+SOFA_LITE = (84, 140, 150)
+FLUFF = (253, 251, 246)
+FLUFF_SH = (228, 224, 212)
+GOLD = (226, 168, 76)
+GOLD_DARK = (196, 134, 52)
+CREAM = (250, 230, 188)
+INK = (40, 36, 32)
+NOSE = (34, 30, 30)
+TONGUE = (236, 138, 148)
+COLLAR = (198, 62, 62)
+TAG = (242, 202, 92)
+FRAME = (120, 84, 52)
+ART = (168, 198, 214)
 
 
-def put(x, y, rgb):
-    if 0 <= x < W and 0 <= y < H:
-        i = (y * W + x) * 3
-        px[i:i + 3] = bytes(rgb)
+def sd_circle(x, y, cx, cy, r):
+    return math.hypot(x - cx, y - cy) - r
 
 
-def rect(x0, y0, x1, y1, rgb):
-    for y in range(max(0, y0), min(H, y1)):
-        for x in range(max(0, x0), min(W, x1)):
-            put(x, y, rgb)
+def sd_ellipse(x, y, cx, cy, rx, ry):
+    # scaled-space approximation, good enough for flat cartoon shapes
+    qx, qy = (x - cx) / rx, (y - cy) / ry
+    return (math.hypot(qx, qy) - 1.0) * min(rx, ry)
 
 
-def ellipse(cx, cy, rx, ry, rgb):
-    for y in range(int(cy - ry), int(cy + ry) + 1):
-        for x in range(int(cx - rx), int(cx + rx) + 1):
-            if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1:
-                put(x, y, rgb)
+def sd_rbox(x, y, cx, cy, hw, hh, rad):
+    qx = abs(x - cx) - (hw - rad)
+    qy = abs(y - cy) - (hh - rad)
+    ax, ay = max(qx, 0.0), max(qy, 0.0)
+    return math.hypot(ax, ay) + min(max(qx, qy), 0.0) - rad
 
 
-def circle(cx, cy, r, rgb):
-    ellipse(cx, cy, r, r, rgb)
+def sd_segment(x, y, ax, ay, bx, by, width):
+    vx, vy = bx - ax, by - ay
+    t = ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)
+    t = 0.0 if t < 0.0 else 1.0 if t > 1.0 else t
+    return math.hypot(x - (ax + t * vx), y - (ay + t * vy)) - width
 
 
-def puff(x, y, r):
-    circle(x, y + 6, r, FLUFF_SH)
-    circle(x, y, r, FLUFF)
-    circle(x - r // 3, y - r // 3, max(6, r // 2), FLUFF)
+def paint(sdf, bbox, color, outline=0.0):
+    """Fill where sdf<=0 inside bbox; optional ink band outside edge."""
+    x0, y0, x1, y1 = (max(0, int(bbox[0])), max(0, int(bbox[1])),
+                      min(SIZE, int(bbox[2]) + 1),
+                      min(SIZE, int(bbox[3]) + 1))
+    for y in range(y0, y1):
+        row = y * SIZE * 3
+        for x in range(x0, x1):
+            d = sdf(x, y)
+            if d <= 0:
+                i = row + x * 3
+                canvas[i:i + 3] = bytes(color)
+            elif outline and d <= outline:
+                i = row + x * 3
+                canvas[i:i + 3] = bytes(INK)
+
+
+def disc(cx, cy, r, color, outline=0.0):
+    paint(lambda x, y: sd_circle(x, y, cx, cy, r),
+          (cx - r - 6, cy - r - 6, cx + r + 6, cy + r + 6), color, outline)
+
+
+def blob(cx, cy, rx, ry, color, outline=0.0):
+    paint(lambda x, y: sd_ellipse(x, y, cx, cy, rx, ry),
+          (cx - rx - 6, cy - ry - 6, cx + rx + 6, cy + ry + 6),
+          color, outline)
+
+
+def box(cx, cy, hw, hh, rad, color, outline=0.0):
+    paint(lambda x, y: sd_rbox(x, y, cx, cy, hw, hh, rad),
+          (cx - hw - 6, cy - hh - 6, cx + hw + 6, cy + hh + 6),
+          color, outline)
+
+
+def limb(ax, ay, bx, by, width, color, outline=0.0):
+    paint(lambda x, y: sd_segment(x, y, ax, ay, bx, by, width),
+          (min(ax, bx) - width - 6, min(ay, by) - width - 6,
+           max(ax, bx) + width + 6, max(ay, by) + width + 6),
+          color, outline)
 
 
 def room():
-    rect(0, 0, W, 760, WALL)
-    rect(0, 760, W, H, FLOOR)
-    for i in range(6):
-        rect(0, 780 + i * 42, W, 784 + i * 42, BOARD)
-    for dx in range(-4, 5):
-        rect(120 + dx, 110 + dx * 2, 330 + dx, 128 + dx * 2, INK)
-        rect(120 + dx, 300 + dx * 2, 330 + dx, 318 + dx * 2, INK)
-    rect(120, 110, 138, 318, INK)
-    rect(312, 110, 330, 318, INK)
-    circle(225, 200, 42, TAG)
-    ellipse(225, 275, 80, 26, (120, 170, 110))
+    box(512, 380, 512, 380, 0, WALL)
+    box(512, 892, 512, 132, 0, FLOOR)
+    for i in range(5):  # floorboards
+        limb(0, 800 + i * 48, SIZE, 800 + i * 48, 2, (182, 142, 96))
+    blob(512, 918, 400, 74, RUG)
+    blob(512, 918, 336, 54, RUG_IN)
+    # crooked picture frame: the room itself is shocked
+    paint(lambda x, y: sd_rbox(
+              (x - 238) * 0.985 + (y - 214) * 0.174,
+              -(x - 238) * 0.174 + (y - 214) * 0.985, 0, 0, 118, 92, 6),
+          (100, 96, 376, 332), FRAME, outline=3)
+    paint(lambda x, y: sd_rbox(
+              (x - 238) * 0.985 + (y - 214) * 0.174,
+              -(x - 238) * 0.174 + (y - 214) * 0.985, 0, 0, 100, 74, 4),
+          (118, 114, 358, 314), ART)
+    disc(206, 188, 30, TAG)                 # sun in the painting
+    blob(252, 252, 74, 24, (122, 172, 112))  # its hill
 
 
 def sofa():
-    rect(150, 380, 874, 700, SOFA)
-    rect(150, 380, 874, 430, SOFA_D)
-    rect(110, 520, 230, 800, SOFA_D)
-    rect(794, 520, 914, 800, SOFA_D)
-    ellipse(170, 525, 62, 34, SOFA)
-    ellipse(854, 525, 62, 34, SOFA)
-    rect(180, 660, 844, 810, SOFA_D)
-    rect(210, 810, 250, 870, INK)
-    rect(774, 810, 814, 870, INK)
-    rect(235, 560, 420, 690, CUSH)
-    rect(604, 560, 789, 690, CUSH)
-    ellipse(512, 690, 150, 52, CUSH)
-    ellipse(400, 640, 66, 30, SOFA_D)
-    ellipse(624, 640, 66, 30, SOFA_D)
-    ellipse(512, 716, 170, 40, FLUFF_SH)
+    box(512, 540, 348, 170, 46, SOFA, outline=4)        # backrest
+    box(512, 452, 348, 62, 40, SOFA_LITE)               # top light
+    box(196, 650, 74, 150, 40, SOFA_DARK, outline=4)    # arms
+    box(828, 650, 74, 150, 40, SOFA_DARK, outline=4)
+    blob(196, 512, 76, 38, SOFA)
+    blob(828, 512, 76, 38, SOFA)
+    box(512, 742, 330, 84, 30, SOFA_DARK, outline=4)    # seat base
+    box(330, 652, 128, 74, 26, SOFA_LITE, outline=3)    # left cushion
+    box(694, 652, 128, 74, 26, SOFA_LITE, outline=3)    # right cushion
+    # the burst middle cushion: dark crater where the stuffing escaped
+    blob(512, 656, 118, 62, (34, 62, 72), outline=3)
+    for ang in range(0, 360, 24):  # torn fabric teeth around the crater
+        t = math.radians(ang)
+        limb(512 + 104 * math.cos(t), 656 + 52 * math.sin(t),
+             512 + 132 * math.cos(t), 656 + 70 * math.sin(t),
+             7, SOFA_LITE)
+    box(262, 846, 20, 30, 6, INK)   # legs
+    box(762, 846, 20, 30, 6, INK)
+
+
+def fluff_puff(cx, cy, r):
+    disc(cx, cy + r // 4, r, FLUFF_SH)
+    disc(cx, cy, r, FLUFF)
+    disc(cx - r // 2, cy - r // 4, max(7, r * 2 // 3), FLUFF)
+    disc(cx + r // 2, cy - r // 5, max(6, r // 2), FLUFF)
 
 
 def explosion():
-    puffs = [(512, 470, 46), (400, 520, 34), (630, 510, 38),
-             (300, 620, 30), (720, 620, 32), (450, 400, 26),
-             (580, 390, 24), (250, 480, 22), (780, 470, 24),
-             (360, 720, 36), (670, 725, 34), (512, 760, 40),
-             (200, 760, 28), (830, 770, 30), (140, 880, 34),
-             (880, 890, 36), (430, 880, 30), (610, 895, 28),
-             (512, 320, 20), (330, 350, 18), (700, 345, 18),
-             (180, 640, 20), (855, 650, 20), (512, 830, 26)]
-    for x, y, r in puffs:
-        puff(x, y, r)
-    for x, y in [(300, 250), (730, 230), (620, 170), (410, 180), (840, 330)]:
-        circle(x, y, 13, FLUFF)
-        circle(x - 10, y + 6, 9, FLUFF)
+    # two sofa springs boinged out of the backrest, still wobbling
+    for sx, lean in ((300, -26), (724, 26)):
+        pts = [(sx + lean * i // 4 + (16 if i % 2 else -16),
+                470 - i * 26) for i in range(5)]
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            limb(ax, ay, bx, by, 6, (150, 152, 158))
+        fluff_puff(pts[-1][0], pts[-1][1] - 18, 20)
+    # stuffing everywhere: sofa, floor, mid-air -- the crime scene
+    puffs = [(512, 600, 44), (408, 636, 32), (622, 630, 34),
+             (318, 560, 26), (712, 552, 28), (452, 486, 24),
+             (584, 478, 22), (268, 668, 26), (762, 672, 26),
+             (372, 806, 34), (664, 812, 32), (512, 856, 38),
+             (196, 838, 28), (836, 846, 30), (128, 918, 32),
+             (902, 924, 34), (420, 934, 28), (616, 940, 26),
+             (512, 372, 18), (338, 404, 16), (694, 398, 16),
+             (176, 452, 18), (856, 458, 18), (512, 772, 24),
+             (262, 300, 14), (768, 282, 14), (640, 208, 12)]
+    for cx, cy, r in puffs:
+        fluff_puff(cx, cy, r)
 
 
 def dog():
-    for i in range(9):
-        circle(628 + i * 17, 700 - i * 15, 27 - i, GOLD_D)
-    circle(772, 572, 22, FLUFF)
-    ellipse(408, 700, 56, 66, GOLD_D)
-    ellipse(616, 700, 56, 66, GOLD_D)
-    ellipse(512, 600, 118, 128, GOLD)
-    ellipse(512, 640, 82, 92, CREAM)
-    rect(448, 660, 492, 770, GOLD)
-    rect(532, 660, 576, 770, GOLD)
-    ellipse(470, 778, 34, 18, GOLD_D)
-    ellipse(554, 778, 34, 18, GOLD_D)
-    for tx in (452, 470, 488, 536, 554, 572):
-        rect(tx, 762, tx + 4, 790, INK)
-    ellipse(408, 400, 44, 96, GOLD_D)
-    ellipse(616, 400, 44, 96, GOLD_D)
-    circle(512, 392, 108, GOLD)
-    ellipse(512, 448, 62, 46, CREAM)
-    ellipse(512, 424, 26, 18, INK)
-    rect(508, 440, 516, 462, INK)
-    for a in range(200, 341, 4):
-        t = a * math.pi / 180
-        put(int(512 + 34 * math.cos(t)), int(452 - 16 * math.sin(t)), INK)
-        put(int(512 + 34 * math.cos(t)), int(453 - 16 * math.sin(t)), INK)
-    ellipse(512, 492, 20, 26, PINK)
-    circle(462, 378, 17, INK)
-    circle(562, 378, 17, INK)
-    circle(468, 372, 6, FLUFF)
-    circle(568, 372, 6, FLUFF)
-    for dx in range(44):
-        put(438 + dx, 338 - dx // 6, INK)
-        put(438 + dx, 342 - dx // 6, INK)
-        put(542 + dx, 338 - dx // 6, INK)
-        put(542 + dx, 342 - dx // 6, INK)
-    circle(512, 272, 30, FLUFF)
-    circle(492, 258, 20, FLUFF)
-    circle(534, 260, 18, FLUFF)
-    for a in range(15, 166):
-        t = a * math.pi / 180
-        for w in range(14):
-            put(int(512 + (104 - w) * math.cos(t)),
-                int(478 + (58 - w // 2) * math.sin(t)), RED)
-    circle(512, 548, 16, TAG)
-    circle(512, 548, 7, GOLD_D)  # tag rivet, unbothered
+    # tail thumping innocently at the side, fluff stuck to its tip
+    limb(628, 756, 772, 640, 30, GOLD_DARK, outline=3)
+    fluff_puff(786, 626, 24)
+    # haunches + body, sitting square in front of the crater
+    blob(398, 742, 62, 78, GOLD_DARK, outline=3)
+    blob(626, 742, 62, 78, GOLD_DARK, outline=3)
+    blob(512, 648, 124, 142, GOLD, outline=4)
+    blob(512, 690, 84, 100, CREAM)
+    # straight front legs, paws together: the picture of innocence
+    limb(466, 716, 466, 838, 27, GOLD, outline=3)
+    limb(558, 716, 558, 838, 27, GOLD, outline=3)
+    blob(466, 852, 40, 20, GOLD_DARK, outline=3)
+    blob(558, 852, 40, 20, GOLD_DARK, outline=3)
+    for tx in (448, 466, 484, 540, 558, 576):  # toe lines
+        limb(tx, 840, tx, 864, 2, INK)
+    # ears, head, muzzle
+    blob(402, 452, 46, 104, GOLD_DARK, outline=3)
+    blob(622, 452, 46, 104, GOLD_DARK, outline=3)
+    disc(512, 440, 116, GOLD, outline=4)
+    blob(512, 502, 66, 50, CREAM)
+    blob(512, 476, 28, 19, NOSE)
+    disc(502, 469, 7, (120, 114, 110))  # nose shine
+    limb(512, 494, 512, 516, 3, INK)
+    # smug closed-mouth smile, tongue just peeking out
+    for a in range(205, 336, 3):
+        t = math.radians(a)
+        disc(int(512 + 38 * math.cos(t)), int(508 - 18 * math.sin(t)),
+             3, INK)
+    blob(512, 540, 19, 24, TONGUE, outline=2)
+    # eyes looking up and away: saw nothing, knows nothing
+    disc(460, 424, 18, INK)
+    disc(564, 424, 18, INK)
+    disc(467, 416, 7, FLUFF)
+    disc(571, 416, 7, FLUFF)
+    # brows arched high: who, me?
+    for a in range(20, 161, 4):
+        t = math.radians(a)
+        disc(int(460 + 34 * math.cos(t)), int(398 - 20 * math.sin(t)),
+             4, INK)
+        disc(int(564 + 34 * math.cos(t)), int(398 - 20 * math.sin(t)),
+             4, INK)
+    # THE evidence: a tuft of sofa stuffing parked on his head
+    fluff_puff(512, 318, 34)
+    fluff_puff(476, 334, 20)
+    fluff_puff(550, 336, 18)
+    # red collar: only the lower arc, tucked under the chin
+    paint(lambda x, y: abs(sd_ellipse(x, y, 512, 528, 108, 62)) - 13
+          if y > 545 else 99.0,
+          (390, 540, 634, 604), COLLAR)
+    disc(512, 598, 17, TAG, outline=2)
+    disc(512, 598, 7, GOLD_DARK)
 
 
 def write_png(path):
-    raw = b"".join(b"\x00" + bytes(px[y * W * 3:(y + 1) * W * 3])
-                   for y in range(H))
+    raw = bytearray()
+    stride = SIZE * 3
+    for y in range(SIZE):
+        raw.append(0)
+        raw += canvas[y * stride:(y + 1) * stride]
 
     def chunk(tag, data):
         return (struct.pack(">I", len(data)) + tag + data
                 + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
 
     png = (b"\x89PNG\r\n\x1a\n"
-           + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(raw, 9))
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", SIZE, SIZE,
+                                         8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
            + chunk(b"IEND", b""))
     with open(path, "wb") as fh:
         fh.write(png)
@@ -166,8 +255,8 @@ def main():
         "/output" if os.path.isdir("/output") else "output")
     os.makedirs(out, exist_ok=True)
     n = write_png(os.path.join(out, "entry.png"))
-    assert n <= 1024 * 1024, n
-    print(f"entry.png {W}x{H} {n} bytes")
+    assert n < 1024 * 1024, n
+    print(f"entry.png {SIZE}x{SIZE} {n} bytes")
 
 
 if __name__ == "__main__":
